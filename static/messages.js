@@ -855,8 +855,11 @@ function attachLiveStream(activeSid, streamId, uploaded=[], options={}){
       }
       stopApprovalPolling();
       stopClarifyPolling();
-      if(!_approvalSessionId || _approvalSessionId===activeSid) hideApprovalCard(true);
-      if(!_clarifySessionId || _clarifySessionId===activeSid) hideClarifyCard(true, 'terminal');
+      // Don't force-hide approval/clarify cards — the user may still need to
+      // see or respond to them. The card stays visible; if the user clicks
+      // a stale approve/deny, the server gracefully returns an error and the
+      // card dismisses. This was force-hiding before the user could read or
+      // respond to mid-stream approval/clarify cards. (#popup-dismiss)
       if(isActiveSession){
         S.activeStreamId=null;
       }
@@ -1434,7 +1437,12 @@ function startApprovalPolling(sid) {
     // We detect this via a periodic check (cheap — no network request).
     _approvalSSEHealthTimer = setInterval(() => {
       if (!S.busy || !S.session || S.session.session_id !== sid) {
-        stopApprovalPolling(); hideApprovalCard(true);
+        stopApprovalPolling();
+        // Don't force-hide the approval card — the user may still be reading
+        // it. If the session is just no longer busy (stream finished), the
+        // done handler already stopped our polling; we just need to stop
+        // the timers. The card stays visible until the user dismisses it,
+        // switches sessions, or clicks approve/deny. (#popup-dismiss)
       }
     }, 5000);
 
@@ -1451,7 +1459,7 @@ let _approvalSSEHealthTimer = null;
 function _startApprovalFallbackPoll(sid) {
   _approvalPollTimer = setInterval(async () => {
     if (!S.busy || !S.session || S.session.session_id !== sid) {
-      stopApprovalPolling(); hideApprovalCard(true); return;
+      stopApprovalPolling(); return;  // Don't force-hide card (#popup-dismiss)
     }
     try {
       const data = await api("/api/approval/pending?session_id=" + encodeURIComponent(sid));
