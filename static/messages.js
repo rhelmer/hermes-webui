@@ -662,6 +662,8 @@ function attachLiveStream(activeSid, streamId, uploaded=[], options={}){
   }
 
   function _wireSSE(source){
+    // Reset scroll cooldown so initial DOM creation doesn't fight user's scroll
+    if(typeof _resetStreamScrollCooldown==='function') _resetStreamScrollCooldown();
     // Note on #631 Bug B: the original PR description stated the server
     // "replays buffered token events" on reconnect, and proposed resetting
     // the accumulators here so the re-sent tokens wouldn't double the prefix.
@@ -858,7 +860,10 @@ function attachLiveStream(activeSid, streamId, uploaded=[], options={}){
       if(!_approvalSessionId || _approvalSessionId===activeSid) hideApprovalCard(true);
       if(!_clarifySessionId || _clarifySessionId===activeSid) hideClarifyCard(true, 'terminal');
       if(isActiveSession){
-        S.activeStreamId=null;
+        // Don't null activeStreamId yet — renderMessages() at line ~929 uses it
+        // to decide whether to force-scroll. Null it AFTER renderMessages() so
+        // a user who scrolled up during streaming isn't yanked back to bottom
+        // when the stream finishes. (fixes #scroll-fight)
       }
       if(isActiveSession){
         // Capture previous session totals BEFORE overwriting S.session with the new
@@ -926,7 +931,7 @@ function attachLiveStream(activeSid, streamId, uploaded=[], options={}){
         // No-reply guard (#373): if agent returned nothing, show inline error
         if(!S.messages.some(m=>m.role==='assistant'&&String(m.content||'').trim())&&!assistantText){removeThinking();S.messages.push({role:'assistant',content:'**No response received.** Check your API key and model selection.'});}
         if(isSessionViewed) _markSessionViewed(completedSid, completedSession.message_count ?? S.messages.length);
-        syncTopbar();renderMessages();loadDir('.');
+        syncTopbar();renderMessages();S.activeStreamId=null;loadDir('.');
         // TTS auto-read: speak the last assistant response if enabled (#499)
         if(typeof autoReadLastAssistant==='function') setTimeout(()=>autoReadLastAssistant(), 300);
       }

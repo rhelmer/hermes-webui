@@ -1595,8 +1595,29 @@ document.addEventListener('DOMContentLoaded',function(){
   tooltip.addEventListener('click',function(e){e.stopPropagation();});
 });
 
+// ── Stream startup scroll cooldown ───────────────────────────────────────────
+// When a new stream starts, the first few scrollIfPinned() calls race against
+// the user's scroll position being properly registered (the scroll listener is
+// rAF-debounced). Skipping the first 3 calls within the first 200ms prevents
+// brief force-scrolls while DOM nodes are still being created.
+let _streamScrollCooldownStart = 0;    // performance.now() timestamp when stream started
+let _streamScrollCooldownCalls = 0;    // counter of scrollIfPinned calls during cooldown
+function _resetStreamScrollCooldown(){
+  _streamScrollCooldownStart = performance.now();
+  _streamScrollCooldownCalls = 0;
+}
 function scrollIfPinned(){
   if(!_scrollPinned) return;
+  // Cooldown: skip if we're within 200ms of stream start and have done < 3 calls
+  if(_streamScrollCooldownStart > 0){
+    const elapsed = performance.now() - _streamScrollCooldownStart;
+    if(elapsed < 200 && _streamScrollCooldownCalls < 3){
+      _streamScrollCooldownCalls++;
+      return;
+    }
+    // Once past the cooldown, clear so we don't check again every call
+    _streamScrollCooldownStart = 0;
+  }
   const el=$('messages');
   if(el){_programmaticScroll=true;el.scrollTop=el.scrollHeight;setTimeout(()=>{_programmaticScroll=false;},0);}
 }
@@ -5350,7 +5371,26 @@ function appendThinking(text=''){
       if(anchor) anchor.insertAdjacentElement('afterend', row);
       else blocks.appendChild(row);
     }
-    row.className=(text&&String(text).trim())?'assistant-segment thinking-card-row':'assistant-segment';
+    const trimmedText = text && String(text).trim();
+    const existingCard = row.querySelector('.thinking-card');
+    if(existingCard && trimmedText){
+      // Incremental update: only replace the <pre> text content instead of
+      // replacing the full innerHTML. Avoids layout reflow from DOM teardown
+      // + rebuild on every reasoning token, which pushed content around and
+      // made it feel like the page was fighting the user's scroll position.
+      const pre = existingCard.querySelector('.thinking-card-body pre');
+      if(pre){
+        pre.textContent = _sanitizeThinkingDisplayText(text);
+        row.className='assistant-segment thinking-card-row';
+        scrollIfPinned();
+        if(_scrollPinned){
+          const body = existingCard.querySelector('.thinking-card-body');
+          if(body) body.scrollTop = body.scrollHeight;
+        }
+        return;
+      }
+    }
+    row.className=trimmedText?'assistant-segment thinking-card-row':'assistant-segment';
     row.innerHTML=_thinkingMarkup(text);
     scrollIfPinned();
     // Auto-scroll the thinking card body to bottom if the user is watching
@@ -5379,6 +5419,19 @@ function appendThinking(text=''){
     row.className='agent-activity-thinking';
     row.setAttribute('data-thinking-active','1');
     body.insertBefore(row, body.firstChild);
+  }
+  const trimmedText2 = text && String(text).trim();
+  const existingCard2 = row.querySelector('.thinking-card');
+  if(existingCard2 && trimmedText2){
+    const pre2 = existingCard2.querySelector('.thinking-card-body pre');
+    if(pre2){
+      pre2.textContent = _sanitizeThinkingDisplayText(text);
+      row.className='agent-activity-thinking';
+      _syncToolCallGroupSummary(group);
+      scrollIfPinned();
+      if(_scrollPinned){const tb=row.querySelector('.thinking-card-body');if(tb)tb.scrollTop=tb.scrollHeight;}
+      return;
+    }
   }
   row.innerHTML=_thinkingMarkup(text);
   _syncToolCallGroupSummary(group);
